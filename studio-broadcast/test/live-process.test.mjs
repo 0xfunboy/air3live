@@ -103,6 +103,77 @@ test('preview captures are requested only on demand and are throttled across pol
   assert.equal(f.process.requestPreview(), false);
 });
 
+test('watchdog drains the old writer before scheduling recovery for a live stream', async t => {
+  let now = 1000;
+  const f = await fixture(t, { now: () => now });
+  await f.process.start('live', 'http://localhost:5890');
+  f.process.handleEvent({event:'encoder-progress',frame:10,seconds:1,dupFrames:3,dropFrames:0});
+  assert.equal(f.process.snapshot().dupFrames, 3);
+  assert.equal(f.process.snapshot().dropFrames, 0);
+  now += 16_000;
+  await f.process.checkEncoderProgress();
+  assert.equal(f.process.state.phase, 'stalled');
+  const child = f.children[0];
+  child.send = (_message, done) => done?.();
+  now += 135_000;
+  const draining = f.process.checkEncoderProgress();
+  await new Promise(done => setImmediate(done));
+  child.emit('error', new Error('IPC unavailable'));
+  assert.equal(f.process.child, child);
+  assert.equal(f.process.recoveryTimer, null);
+  child.emit('exit', 0, null);
+  await draining;
+  assert.equal(f.process.child, null);
+  assert.equal(f.process.state.phase, 'reconnecting');
+  assert.ok(f.process.recoveryTimer);
+  await f.process.stop();
+  assert.equal(f.process.recoveryTimer, null);
+  assert.equal(f.process.state.phase, 'stopped');
+  assert.equal(f.process.state.error, null);
+});
+
+test('disabling recovery during its backoff leaves the live broadcast stopped', async t => {
+  const f = await fixture(t);
+  await f.process.start('live', 'http://localhost:5890');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  f.children[0].emit('exit', 1, null);
+  assert.ok(f.process.recoveryTimer);
+  f.settings.stream.autoRecovery = false;
+  t.mock.timers.tick(3000);
+  await new Promise(done => setImmediate(done));
+  assert.equal(f.forks(), 1);
+  assert.equal(f.process.recoveryTimer, null);
+  assert.equal(f.process.state.phase, 'stopped');
+  assert.equal(f.process.state.error, null);
+  assert.equal(f.process.restartAttempts, 0);
+});
+test('manual stop during a watchdog drain, recordings and disabled recovery stay stopped', async t => {
+  for (const [mode, autoRecovery, operatorStop] of [['live',true,true], ['live',false,false], ['record',true,false]]) {
+    let now = 1000;
+    const f = await fixture(t, { now: () => now });
+    f.settings.stream.autoRecovery = autoRecovery;
+    await f.process.start(mode, 'http://localhost:5890');
+    now += 151_000;
+    const draining = f.process.checkEncoderProgress();
+    if (operatorStop) await f.process.stop();
+    await draining;
+    assert.equal(f.process.recoveryTimer, null);
+    assert.equal(f.process.state.phase, 'stopped');
+  }
+});
+
+test('records one encoder sample per minute and marks unavailable counters', async t => {
+  let now = 1;
+  const f = await fixture(t, { now: () => now });
+  await f.process.start('record', 'http://localhost:5890');
+  for (const frame of [1, 2, 3]) {
+    f.process.handleEvent({event:'encoder-progress', frame, seconds:frame, dropFrames:0});
+    now += 30_000;
+  }
+  const samples = f.process.events.filter(row => row.event === 'encoder-sample');
+  assert.deepEqual(samples.map(({frame, dupFrames, dropFrames}) => [frame, dupFrames, dropFrames]), [[1,null,0],[3,null,0]]);
+});
+
 test('close cancels a never-settled preflight promptly and prevents a late fork and restart', async t => {
   const f = await fixture(t);
   let probeSignal, releaseProbe;
@@ -150,6 +221,7 @@ test('an unconfirmed child exit produces a bounded stop failure while retaining 
   } finally { child.connected = false; child.emit('exit', null, 'SIGKILL'); }
   assert.equal(f.process.child, null);
   assert.equal(f.process.snapshot().phase, 'stopped');
+  assert.equal(f.process.snapshot().error, null, 'Late exit resolves the previous stop timeout');
 });
 
 test('stderr redacts credentials across chunk boundaries before shortening the diagnostic line', async t => {

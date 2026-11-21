@@ -1,0 +1,10 @@
+[Unit]
+Description=Sample AIR3 resource pressure and remove abandoned capture profiles
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/air3live/ops/air3-maintenance.py --periodic
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=true
+UMask=0077

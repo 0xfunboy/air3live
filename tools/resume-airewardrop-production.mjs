@@ -1,12 +1,7 @@
 // Boot recovery is pinned to the explicitly approved production stream hash.
 import{promises as fs}from'node:fs';import{parseEnv}from'node:util';
-import{homedir}from'node:os';import{join}from'node:path';import{createHash}from'node:crypto';
-const directory=join(homedir(),'.local/state/air3live-airewardrop-production');
-const policy=JSON.parse(await fs.readFile(join(directory,'autorun.json'),'utf8'));
-const settings=JSON.parse(await fs.readFile(join(directory,'live-settings.json'),'utf8'));
-if(policy.channel!=='airewardrop'||policy.channelId!=='1276896937'||settings.twitch.channel!=='airewardrop'||settings.twitch.enabled||
- createHash('sha256').update(JSON.stringify(settings.stream)).digest('hex')!==policy.streamHash)throw new Error('PRODUCTION_AUTORUN_SCOPE_CHANGED');
-if(!Number.isSafeInteger(policy.broadcastApprovedAt)||policy.broadcastApprovedAt<1){console.log(JSON.stringify({prepared:true,channel:'airewardrop',streamHeld:true,reason:'WAIT_FOR_LEGACY_ENCODER_STOP'}));process.exit(0);}
+import { productionApproved, readProductionApproval } from './production-approval.mjs';
+if(!productionApproved(await readProductionApproval())){console.log(JSON.stringify({prepared:true,channel:'airewardrop',streamHeld:true,reason:'WAIT_FOR_LEGACY_ENCODER_STOP'}));process.exit(0);}
 const env=parseEnv(await fs.readFile('/home/funboy/air3live/studio-broadcast/.env','utf8'));
 const request=async(path,method='GET',body)=>{
  const r=await fetch('http://127.0.0.1:5890'+path,{method,redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:`Bearer ${env.AIR3_OPERATOR_TOKEN}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});

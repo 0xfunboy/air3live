@@ -1,0 +1,9 @@
+[Unit]
+Description=Sample AIR3 resource pressure every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00 UTC
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

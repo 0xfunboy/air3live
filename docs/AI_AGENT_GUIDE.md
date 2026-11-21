@@ -33,14 +33,14 @@
 │             ▼                                             ▼                │
 │  ┌──────────────────────┐                   ┌───────────────────────────┐  │
 │  │  Three.js 3D Studio  │                   │  Headless Chromium        │  │
-│  │  (Avatar + WebGL)    │                   │  (NV12 Frame Capture)     │  │
+│  │  (Avatar + WebGL)    │                   │  (VP8/Opus Tab Capture)   │  │
 │  └──────────┬───────────┘                   └─────────────┬─────────────┘  │
 │             │                                             │                │
 │             ▼                                             ▼                │
 │  ┌──────────────────────┐                   ┌───────────────────────────┐  │
 │  │  Rhubarb Lip-Sync    │                   │  FFmpeg Hardware Encoder  │  │
 │  │  & Audio Pipeline    │ ────────────────► │  (NVIDIA NVENC h264_nvenc)│  │
-│  └──────────────────────┘   PCM Audio Pipe  └─────────────┬─────────────┘  │
+│  └──────────────────────┘   Studio Audio    └─────────────┬─────────────┘  │
 └───────────────────────────────────────────────────────────┼────────────────┘
                                                             │ RTMP / RTMPS
                                                             ▼
@@ -57,7 +57,7 @@
    - Serves static assets, Control Room (`/control`), and REST endpoints secured by operator/producer tokens.
 3. **Headless Broadcaster & Encoder (`studio-broadcast/src/broadcast.mjs` & `encoder.mjs`)**:
    - Launches headless Chromium with GPU hardware acceleration at 1080p30 / 1080p60.
-   - Streams audio/video pipes directly to FFmpeg with **`h264_nvenc`**.
+   - Captures WebM VP8/Opus with MediaRecorder. FFmpeg decodes both tracks and uses **`h264_nvenc`** for NVIDIA output.
 4. **24/7 Supervisor Watchdog (`studio-broadcast/src/live-process.mjs`)**:
    - Monitors FFmpeg process health and RTMP stream continuity.
    - Automatically reconnects with exponential backoff (3s, 4.5s, 6.7s... up to 60s).

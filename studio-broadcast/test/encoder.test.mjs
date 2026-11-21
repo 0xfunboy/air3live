@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encoderArgs, redact, softwareRenderer } from '../src/encoder.mjs';
+import { encoderArgs, encoderProgress, redact, softwareRenderer } from '../src/encoder.mjs';
 import { loadConfig, loadBroadcastConfig } from '../src/config.mjs';
 
 test('publication requires explicit output, while encoding uses audio and two-second GOP', () => {
@@ -19,6 +19,19 @@ test('software renderer is never reported as hardware', () => {
   assert(softwareRenderer({ gpuRenderer: 'llvmpipe' }));
   assert(softwareRenderer({}));
   assert.equal(softwareRenderer({ gpuRenderer: 'ANGLE (NVIDIA RTX)' }), false);
+});
+test('FFmpeg progress preserves cumulative duplicate and drop counts, including zero', () => {
+  assert.deepEqual(encoderProgress({
+    frame: '60', fps: '29.9', out_time_us: '2000000', bitrate: '4500kbits/s', speed: '1x',
+    total_size: '1000', dup_frames: '9', drop_frames: '0',
+  }), {
+    frame: 60, fps: 29.9, seconds: 2, bitrate: '4500kbits/s', speed: '1x', bytes: 1000, dupFrames: 9, dropFrames: 0,
+  });
+  for (const invalid of [undefined, '', 'N/A', '-1', '1.5', '9007199254740992']) {
+    const telemetry = encoderProgress({ dup_frames: invalid, drop_frames: invalid });
+    assert.equal(telemetry.dropFrames, null);
+    assert.equal(telemetry.dupFrames, null);
+  }
 });
 test('configuration rejects shared credentials and remote avatar paths', () => {
   assert.throws(() => loadConfig({ AIR3_PRODUCER_TOKEN: 'a'.repeat(64), AIR3_PLAYER_TOKEN: 'a'.repeat(64) }), /different/);

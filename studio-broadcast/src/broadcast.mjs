@@ -1,12 +1,15 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, rmdir } from 'node:fs/promises';
+import puppeteer, { PuppeteerNode } from 'puppeteer-core';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { loadBroadcastConfig, serviceRoot } from './config.mjs';
-import { encoderArgs, selectEncoder, redactValue, softwareRenderer } from './encoder.mjs';
+import { loadBroadcastConfig } from './config.mjs';
+import { encoderArgs, encoderProgress, selectEncoder, redactValue, softwareRenderer } from './encoder.mjs';
 import { attachStdinControl } from './lifecycle.mjs';
+import { createCaptureProfileRoot } from './capture-profile.mjs';
+import { verifyCaptureTransport } from './capture-transport.mjs';
 
 const config = loadBroadcastConfig();
 const secrets = [config.outputUrl, process.env.AIR3_RTMP_KEY, config.gateway.producerToken,
@@ -42,12 +45,15 @@ process.once('SIGINT', () => controller.abort());
 process.once('SIGTERM', () => controller.abort());
 const detachStdin = attachStdinControl(process.stdin, controller, { supervised: config.controlStdin });
 if (config.durationSeconds) setTimeout(() => controller.abort(), config.durationSeconds * 1000).unref();
-const source = await readFile(resolve(serviceRoot, 'node_modules/puppeteer-stream/dist/PuppeteerStream.js'), 'utf8');
-if (!source.includes('new ws_1.WebSocketServer({ host: "127.0.0.1", port: i })')) throw new Error('Capture transport is not restricted to loopback; run npm run capture:patch');
-if (source.split('AIR3 capture mutex cleanup').length !== 3) throw new Error('Capture retry cleanup is missing; run npm run capture:patch');
+await verifyCaptureTransport();
 const encoder = await selectEncoder(config);
 log('encoder-selected', { encoder, requested: config.encoder, hardware: ['h264_nvenc', 'h264_qsv'].includes(encoder) });
 const capture = await import('puppeteer-stream');
+const profileRoot = process.platform === 'linux' && process.env.AIR3_MANAGED_CAPTURE_PROFILES === 'true'
+  ? await createCaptureProfileRoot() : null;
+const browserLauncher = profileRoot
+  ? new PuppeteerNode({ isPuppeteerCore: true, configuration: { temporaryDirectory: profileRoot } })
+  : puppeteer;
 
 async function bounded(promise, ms, message) {
   let timer;
@@ -107,7 +113,7 @@ async function session(signal) {
       VK_ICD_FILENAMES: process.env.VK_ICD_FILENAMES || (existsSync('/usr/share/vulkan/icd.d/nvidia_icd.json') ? '/usr/share/vulkan/icd.d/nvidia_icd.json' : '/home/funboy/.local/share/vulkan/icd.d/nvidia_icd.json'),
       __EGL_VENDOR_LIBRARY_FILENAMES: process.env.__EGL_VENDOR_LIBRARY_FILENAMES || (existsSync('/usr/share/glvnd/egl_vendor.d/10_nvidia.json') ? '/usr/share/glvnd/egl_vendor.d/10_nvidia.json' : '/home/funboy/.local/lib/nvidia/usr/share/glvnd/egl_vendor.d/10_nvidia.json'),
     };
-    browser = await capture.launch({ executablePath: config.browserPath, headless: 'new', args, env: browserEnv,
+    browser = await capture.launch(browserLauncher, { executablePath: config.browserPath, headless: 'new', args, env: browserEnv,
       defaultViewport: { width: config.gateway.width, height: config.gateway.height, deviceScaleFactor: 1 },
       timeout: 120000, protocolTimeout: 120000, startDelay: 1000, dumpio: true });
     browser.once('disconnected', () => { if (!signal.aborted) fail(new Error('Browser disconnected')); });
@@ -126,11 +132,13 @@ async function session(signal) {
     if (signal.aborted) return;
     media = await bounded(capture.getStream(page, { audio: true, video: true, mimeType: 'video/webm;codecs=vp8,opus',
       audioBitsPerSecond: 128000, videoBitsPerSecond: config.captureBitrateKbps * 1000,
-      frameSize: 200, streamConfig: { highWaterMarkMB: 2 },
+      frameSize: 200, streamConfig: { highWaterMarkMB: 2, maxBufferedBytes: config.maxBufferBytes },
       videoConstraints: { mandatory: { minWidth: config.gateway.width, maxWidth: config.gateway.width,
         minHeight: config.gateway.height, maxHeight: config.gateway.height, maxFrameRate: config.gateway.fps } },
       audioConstraints: { mandatory: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
     }), 30000, 'Browser capture startup timed out');
+    if (media.errored) throw media.errored;
+    media.on('error', error => fail(error.code === 'AIR3_CAPTURE_BUFFER_LIMIT' ? error : new Error('Capture stream error')));
     const argsOut = encoderArgs(config, encoder, destination);
     if (ipcEnabled) argsOut.unshift('-progress', 'pipe:3', '-stats_period', '2');
     ffmpeg = spawn(config.ffmpeg, argsOut, { stdio: ipcEnabled ? ['pipe', 'ignore', 'pipe', 'pipe'] : ['pipe', 'ignore', 'pipe'] });
@@ -141,9 +149,8 @@ async function session(signal) {
         const equals = line.indexOf('='); if (equals < 1) continue;
         progress[line.slice(0, equals)] = line.slice(equals + 1);
         if (line.startsWith('progress=')) {
-          log('encoder-progress', { frame: Number(progress.frame) || 0, fps: Number(progress.fps) || 0,
-            seconds: (Number(progress.out_time_us) || 0) / 1e6, bitrate: progress.bitrate || null,
-            speed: progress.speed || null, bytes: Number(progress.total_size) || 0 }); progress = {};
+          log('encoder-progress', encoderProgress(progress));
+          progress = {};
         }
       }
     });
@@ -151,7 +158,6 @@ async function session(signal) {
     ffmpeg.once('exit', (code) => { if (!signal.aborted) fail(new Error(`FFmpeg exited (${code})`)); });
     ffmpeg.stdin.on('error', () => fail(new Error('Encoder input closed')));
     ffmpeg.stderr.on('data', (data) => log('encoder-message', { message: String(data).trim().slice(0, 1500) }));
-    media.on('error', () => fail(new Error('Capture stream error')));
     media.on('data', () => { lastMediaAt = Date.now(); });
     media.pipe(ffmpeg.stdin);
     await bounded(page.evaluate(({ token, playerId }) => window.air3Studio.connectPlayer({ token, playerId }),
@@ -252,5 +258,6 @@ try {
     await new Promise(r => server.close(r));
   }
   log('broadcaster-stopped');
+  if (profileRoot) await rmdir(profileRoot).catch(() => {}); // Collect a nonempty worker after the retention period.
   if (ipcEnabled && process.connected) process.disconnect();
 }

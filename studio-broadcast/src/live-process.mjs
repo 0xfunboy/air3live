@@ -59,11 +59,12 @@ export class LiveProcess extends EventEmitter {
     super(); Object.assign(this, { config, getSettings, baseEnv, forkImpl, now });
     Object.assign(this, { stopTimeoutMs, killTimeoutMs, killTreeImpl });
     this.child = null; this.busy = false; this.state = { phase: 'stopped', mode: null, startedAt: null,
-      encoder: null, frame: 0, fps: 0, renderFps: null, bitrate: null, elapsedSeconds: 0, lastProgressAt: null,
+      encoder: null, frame: 0, fps: 0, renderFps: null, bitrate: null, dupFrames: null, dropFrames: null, elapsedSeconds: 0, lastProgressAt: null,
       error: null, attempt: 0, previewAt: null, recording: null };
     this.events = []; this.preview = null; this.logChain = Promise.resolve(); this.pending = new Map();
     this.generation = 0; this.startAbort = null; this.startDone = Promise.resolve(); this.stopTask = null; this.closed = false;
     this.knownSecrets = new Set(); this.previewRequestAt = null; this.stopRequested = false;
+    this.lastEncoderSampleAt = null;
     this.lastOrigin = null; this.restartAttempts = 0; this.recoveryTimer = null;
   }
   snapshot() { return redactValue({ ...this.state, events: this.events.slice(-30), busy: this.busy }, this.secrets()); }
@@ -119,9 +120,9 @@ export class LiveProcess extends EventEmitter {
       current();
       const env = this.environment(mode, origin);
       this.state = { ...this.state, phase: 'starting', mode, startedAt: this.now(), encoder: check.encoder,
-        frame: 0, fps: 0, renderFps: null, bitrate: null, elapsedSeconds: 0, lastProgressAt: null,
+        frame: 0, fps: 0, renderFps: null, bitrate: null, dupFrames: null, dropFrames: null, elapsedSeconds: 0, lastProgressAt: null,
         error: null, attempt: 0, previewAt: null, recording: null };
-      this.preview = null; this.previewRequestAt = null;
+      this.preview = null; this.previewRequestAt = null; this.lastEncoderSampleAt = null;
       const child = this.forkImpl(resolve(serviceRoot, 'src/broadcast.mjs'), [], { cwd: serviceRoot, env,
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true, detached: process.platform !== 'win32' });
       this.child = child; let line = '', stderrLine = '', discardStderrLine = false;
@@ -159,7 +160,6 @@ export class LiveProcess extends EventEmitter {
           this.pending.get(message.id)(redactValue(message, this.secrets())); this.pending.delete(message.id);
         }
       });
-      child.once('error', () => { if (this.child === child && this.state.phase !== 'stopping') { this.state.error = 'BROADCAST_PROCESS_FAILED'; this.state.phase = 'failed'; } });
       this.ended = new Promise(done => {
         let finished = false;
         const finish = (code, signal) => {
@@ -167,22 +167,26 @@ export class LiveProcess extends EventEmitter {
           if (!discardStderrLine) stderrEvent(stderrLine); stderrLine = '';
           const stopped = this.stopRequested || this.state.phase === 'stopping';
           this.state.phase = stopped || code === 0 ? 'stopped' : 'failed';
+          if (stopped && this.state.error === 'BROADCAST_STOP_TIMEOUT') this.state.error = null;
           if (!stopped && code !== 0) this.state.error ||= 'BROADCAST_PROCESS_FAILED';
           this.event('process-exited', { code, signal, expected: stopped }); this.child = null;
           this.rejectPending();
           done({ code, signal });
-          if (!stopped && this.state.mode === 'live' && !this.closed && this.getSettings()?.stream?.autoRecovery !== false) {
+          if (this.state.mode === 'live' && !this.stopRequested) {
             this.scheduleAutoRecovery();
           }
         };
-        child.once('exit', finish); child.once('error', () => finish(-1, null));
+        child.once('exit', finish);
+        // A failed spawn has no PID. IPC or signal errors on a spawned child
+        // do not prove it exited; retain ownership until its exit event.
+        child.on('error', () => {
+          if (this.child !== child) return;
+          if (!child.pid) { finish(-1, null); return; }
+          if (this.state.phase !== 'stopping') this.event('child-process-error');
+        });
       });
-      this.watchdog = setInterval(() => {
-        const age = this.now() - (this.state.lastProgressAt || this.state.startedAt);
-        if (!this.child || this.state.phase === 'stopping') return;
-        if (this.state.phase === 'running' && age > 15_000) this.state.phase = 'stalled';
-        if (age > 150_000) { this.state.error = 'NO_ENCODER_PROGRESS'; void this.stop().catch(() => {}); }
-      }, 2000); this.watchdog.unref?.();
+      this.watchdog = setInterval(() => { void this.checkEncoderProgress().catch(() => {}); }, 2000);
+      this.watchdog.unref?.();
       this.event('start-requested', { mode, profile: this.getSettings().stream.profile, provider: this.getSettings().stream.provider });
       return this.snapshot();
     } catch (error) {
@@ -195,23 +199,43 @@ export class LiveProcess extends EventEmitter {
       throw new QueueError('BROADCAST_START_FAILED', 503);
     } finally { this.busy = false; if (this.startAbort === aborter) this.startAbort = null; finishStart(); }
   }
+  async checkEncoderProgress() {
+    if (!this.child || this.stopTask || this.stopRequested || this.state.error === 'BROADCAST_STOP_TIMEOUT') return;
+    const age = this.now() - (this.state.lastProgressAt ?? this.state.startedAt);
+    if (this.state.phase === 'running' && age > 15_000) this.state.phase = 'stalled';
+    if (age > 150_000) {
+      this.state.error = 'NO_ENCODER_PROGRESS';
+      this.event('encoder-stalled', { ageMs: age });
+      await this.stopChild();
+    }
+  }
   handleEvent(row) {
     if (!row || typeof row.event !== 'string') return;
+    if (this.state.error === 'BROADCAST_STOP_TIMEOUT') return;
     row = redactValue(row, this.secrets());
     if (row.event === 'encoder-progress') {
       const frame = Number(row.frame), seconds = Number(row.seconds);
       if (!Number.isFinite(frame) || !Number.isFinite(seconds) || frame < 0 || seconds < 0) return;
       const advancing = frame > this.state.frame || seconds > this.state.elapsedSeconds;
       Object.assign(this.state, { frame, elapsedSeconds: seconds, fps: Number.isFinite(Number(row.fps)) ? Number(row.fps) : 0, bitrate: typeof row.bitrate === 'string' ? row.bitrate.slice(0, 100) : null });
+      for (const counter of ['dupFrames', 'dropFrames']) {
+        this.state[counter] = Number.isSafeInteger(row[counter]) && row[counter] >= 0 ? row[counter] : null;
+      }
       if (advancing && frame > 0 && this.state.phase !== 'stopping' && !this.stopRequested) {
         this.state.phase = 'running'; this.state.lastProgressAt = this.now(); this.state.error = null;
+        if (this.lastEncoderSampleAt === null || this.state.lastProgressAt - this.lastEncoderSampleAt >= 60_000) {
+          this.lastEncoderSampleAt = this.state.lastProgressAt;
+          const { startedAt, elapsedSeconds, fps, renderFps, dupFrames, dropFrames } = this.state;
+          this.event('encoder-sample', { startedAt, frame, elapsedSeconds, fps, renderFps, dupFrames, dropFrames });
+        }
       }
       return;
     }
     if (row.event === 'renderer-metrics') { this.state.renderFps = Number.isFinite(Number(row.fps)) ? Number(row.fps) : null; this.state.renderer = typeof row.gpuRenderer === 'string' ? row.gpuRenderer.slice(0, 300) : null; return; }
     if (row.event === 'encoder-selected') this.state.encoder = row.encoder;
     if (row.event === 'broadcast-running') { this.state.recording = row.recording ? String(row.recording).split(/[\\/]/).pop() : null;
-      this.state.frame = 0; this.state.elapsedSeconds = 0; this.state.lastProgressAt = this.now(); }
+      this.lastEncoderSampleAt = null;
+      this.state.frame = 0; this.state.elapsedSeconds = 0; this.state.dupFrames = null; this.state.dropFrames = null; this.state.lastProgressAt = this.now(); }
     if (row.event === 'broadcast-error') { if (this.state.phase !== 'stopping' && !this.stopRequested) this.state.phase = 'reconnecting'; this.state.error = typeof row.message === 'string' ? row.message.slice(0, 2000) : 'BROADCAST_ERROR'; this.state.attempt = Number.isSafeInteger(row.attempt) ? row.attempt : 0; this.state.lastProgressAt = this.now(); }
     if (row.event === 'renderer-ready') this.state.renderer = row.diagnostics?.gpuRenderer;
     this.event(row.event, Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'event' && k !== 'at' && k !== 'diagnostics')));
@@ -273,8 +297,16 @@ export class LiveProcess extends EventEmitter {
     this.state.error = `AUTO_RECONNECTING_${this.restartAttempts}`;
     this.event('auto-recovery-scheduled', { attempt: this.restartAttempts, delayMs, mode: 'live' });
     this.recoveryTimer = setTimeout(async () => {
+      if (this.closed || this.stopRequested || this.child || this.busy) {
+        this.recoveryTimer = null;
+        return;
+      }
+      if (this.getSettings()?.stream?.autoRecovery === false) {
+        // A settings update can cancel recovery while the retry is waiting.
+        await this.stop();
+        return;
+      }
       this.recoveryTimer = null;
-      if (this.closed || this.stopRequested || this.child || this.busy) return;
       try {
         await this.start('live', this.lastOrigin || `http://127.0.0.1:${this.config.port || 5890}`);
         this.event('auto-recovery-success', { attempt: this.restartAttempts });
@@ -286,13 +318,21 @@ export class LiveProcess extends EventEmitter {
     this.recoveryTimer.unref?.();
   }
   async stop() {
-    if (this.recoveryTimer) { clearTimeout(this.recoveryTimer); this.recoveryTimer = null; }
+    if (this.recoveryTimer) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+      this.state.error = null;
+    }
     this.restartAttempts = 0;
+    this.stopRequested = true;
+    return this.stopChild();
+  }
+  async stopChild() {
     if (this.stopTask) return this.stopTask;
-    this.generation++; this.stopRequested = true; this.startAbort?.abort(cancelled()); this.rejectPending();
+    this.generation++; this.startAbort?.abort(cancelled()); this.rejectPending();
     const task = (async () => {
       await this.startDone;
-      if (!this.child) { if (this.state.phase === 'preflight') this.state.phase = 'stopped'; return this.snapshot(); }
+      if (!this.child) { this.state.phase = 'stopped'; return this.snapshot(); }
       this.state.phase = 'stopping'; const child = this.child;
       try { if (child.connected) child.send({ type: 'stop' }, error => { if (error && this.child === child) void this.killTree(child, false).catch(() => {}); });
         else await this.killTree(child, false); }

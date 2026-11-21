@@ -1,4 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { serviceRoot } from '../src/config.mjs';
 
@@ -99,5 +100,58 @@ patch('capture-start mutex', `    (await exports.wss).on("connection", onConnect
         unlock();
     }`);
 
-if (source !== originalSource) await writeFile(file, source);
-console.log('Capture transport patched: loopback, listener failures and mutex cleanup');
+patch('capture queue limit', `        ws.on("message", (data) => {
+            if (!stream.destroyed && !stream.writableEnded) {
+                stream.write(data);
+            }
+        });`, `        const maxBufferedBytes = opts.streamConfig?.maxBufferedBytes;
+        ws.on("message", (data) => {
+            if (stream.destroyed || stream.writableEnded) return;
+            const queued = stream.readableLength + stream.writableLength;
+            if (Number.isSafeInteger(maxBufferedBytes) && queued + data.byteLength > maxBufferedBytes) {
+                const error = new Error("Capture backpressure exceeded the bounded buffer limit");
+                error.code = "AIR3_CAPTURE_BUFFER_LIMIT";
+                // The extension may send media before getStream() hands the stream to the caller.
+                // destroy(error) also records stream.errored for the caller at handoff.
+                if (stream.listenerCount("error") === 0) stream.once("error", () => {});
+                stream.destroy(error);
+                ws.terminate();
+                return;
+            }
+            stream.write(data);
+        });`);
+
+patch('recorder close signal', '        ws.on("close", close);', `        function recorderFailed(code) {
+            if (code !== 1000 && code !== 1005 && !stream.destroyed) {
+                const overflow = code === 4009;
+                const error = new Error(overflow ? "Capture backpressure exceeded the bounded buffer limit" : "Capture recorder disconnected");
+                error.code = overflow ? "AIR3_CAPTURE_BUFFER_LIMIT" : "AIR3_CAPTURE_REMOTE_FAILURE";
+                if (stream.listenerCount("error") === 0) stream.once("error", () => {});
+                stream.destroy(error);
+            }
+        }
+        ws.on("error", () => recorderFailed(4010));
+        ws.on("close", code => {
+            recorderFailed(code);
+            void close();
+        });`);
+
+const recorderFile = resolve(root, 'extension/options.js');
+const originalRecorder = await readFile(recorderFile, 'utf8');
+const recorder = await readFile(new URL('./capture-recorder.mjs', import.meta.url), 'utf8');
+const upstreamRecorderHash = '243d332ecb333a9db13dc184cd97660b74f20186c172ce6b171c1db457f81ebf';
+if (originalRecorder !== recorder && createHash('sha256').update(originalRecorder).digest('hex') !== upstreamRecorderHash) {
+  throw new Error('Unexpected capture recorder source; review before applying the patch');
+}
+
+async function replaceFile(path, content) {
+  const temporary = path + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temporary, content, { flag: 'wx', mode: (await stat(path)).mode });
+    await rename(temporary, path);
+  } finally { await rm(temporary, { force: true }); }
+}
+// Validate both inputs first, then install the compatible receiver before the sender.
+if (source !== originalSource) await replaceFile(file, source);
+if (recorder !== originalRecorder) await replaceFile(recorderFile, recorder);
+console.log('Capture transport patched: loopback, listener failures, mutex cleanup and queue limit');

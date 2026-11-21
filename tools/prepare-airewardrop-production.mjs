@@ -65,7 +65,8 @@ if(command==='prepare'){
  console.log(JSON.stringify({started:true,channel:'airewardrop',bootRecoveryEnabled:true}));
 }else if(command==='status'){
  const status=await request('/api/live/status'),market=await request('/api/live/market');
- console.log(JSON.stringify({phase:status.broadcast.phase,frame:status.broadcast.frame,renderFps:status.broadcast.renderFps,channel:status.settings?.twitch?.channel,remoteChatEnabled:status.settings?.twitch?.enabled,
+ console.log(JSON.stringify({phase:status.broadcast.phase,frame:status.broadcast.frame,fps:status.broadcast.fps,renderFps:status.broadcast.renderFps,
+  dupFrames:status.broadcast.dupFrames??null,dropFrames:status.broadcast.dropFrames??null,channel:status.settings?.twitch?.channel,remoteChatEnabled:status.settings?.twitch?.enabled,
   wallpanel:{fresh:!!market.wallpanel?.updatedAt&&!market.wallpanel.stale,updatedAt:market.wallpanel?.updatedAt??null,tradeCount:market.wallpanel?.trades?.length??0}}));
 }else if(command==='stop'){
  const file=join(directory,'autorun.json'),policy=JSON.parse(await fs.readFile(file,'utf8'));policy.broadcastApprovedAt=null;

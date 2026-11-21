@@ -1,6 +1,7 @@
 # Dependencies
 node_modules
 package-lock.json
+!/studio-broadcast/package-lock.json
 
 # Local Environment and Credentials
 .env

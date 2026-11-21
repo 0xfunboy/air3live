@@ -93,8 +93,8 @@ flowchart TD
     LiveService --> SettingsStore
 
     LiveService -->|Supervise & Watchdog| Chrome
-    Chrome -->|NV12 / RGBA Stream| FFmpeg
-    AudioPipeline -->|PCM Audio Track| FFmpeg
+    AudioPipeline -->|Studio audio playback| Chrome
+    Chrome -->|WebM with VP8 video and Opus audio| FFmpeg
 
     FFmpeg --> Restream
     FFmpeg --> Twitch
@@ -287,12 +287,12 @@ GET /api/live/status
 
 ## Hardware Acceleration
 
-AIR3 Live uses zero-copy GPU textures between Chromium Direct3D11 and FFmpeg:
+Chromium renders the studio with WebGL. The capture extension encodes the tab as VP8/Opus and sends WebM to FFmpeg over loopback. FFmpeg decodes that input and uses the selected H.264 encoder for the outgoing stream. On the production Linux host, Chrome uses the GPU for rendering and the CPU for VP8 capture. See the [production resource audit](ops/AUDIT_2026-11-21.md).
 
 | GPU Family | Recommended Encoder | Performance Profile |
 | :--- | :--- | :--- |
-| **NVIDIA GeForce / RTX** | `h264_nvenc` | 1080p30 / 1080p60 ultra-low CPU (<3%) |
-| **Intel Arc / Core Ultra** | `h264_qsv` | Direct Quick Sync encoding via DirectX11 |
+| **NVIDIA GeForce / RTX** | `h264_nvenc` | Hardware H.264 output encoding |
+| **Intel Arc / Core Ultra** | `h264_qsv` | Intel Quick Sync H.264 output encoding |
 | **CPU Fallback** | `libx264` | Multi-threaded CPU encoding for testing |
 
 To inspect or switch GPU affinity:

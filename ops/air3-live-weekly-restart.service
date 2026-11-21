@@ -1,0 +1,13 @@
+[Unit]
+Description=Restart the active AIR3 production broadcast in its weekly window
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/air3live
+Nice=10
+IOSchedulingClass=idle
+ExecStartPre=%h/.local/bin/node %h/air3live/studio-broadcast/scripts/verify-installation.mjs
+ExecStart=%h/.local/bin/node %h/air3live/tools/weekly-live-restart.mjs --scheduled
+TimeoutStartSec=5min
+UMask=0077
+NoNewPrivileges=yes

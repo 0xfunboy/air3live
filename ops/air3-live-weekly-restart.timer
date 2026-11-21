@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly AIR3 broadcast restart on Sunday at 04:00 UTC
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 UTC
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

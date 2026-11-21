@@ -48,6 +48,21 @@ export function encoderArgs(config, encoder, destination) {
   return args;
 }
 
+/** Convert one completed FFmpeg -progress record into broadcast telemetry. */
+export function encoderProgress(fields) {
+  function frameCounter(value) {
+    if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+    const count = Number(value);
+    return Number.isSafeInteger(count) ? count : null;
+  }
+  return {
+    frame: Number(fields.frame) || 0, fps: Number(fields.fps) || 0,
+    seconds: (Number(fields.out_time_us) || 0) / 1e6, bitrate: fields.bitrate || null,
+    speed: fields.speed || null, bytes: Number(fields.total_size) || 0,
+    dupFrames: frameCounter(fields.dup_frames), dropFrames: frameCounter(fields.drop_frames),
+  };
+}
+
 async function works(ffmpeg, codec, { signal, spawnImpl = spawn } = {}) {
   if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
   return new Promise((resolve, reject) => {

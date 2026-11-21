@@ -25,6 +25,48 @@ Verificare frame che aumentano, canale corretto, renderer hardware e wallpanel.f
 
 Il comando verifica anche una nuova snapshot effettivamente pubblicata. L'override segue il ciclo del gateway e legge il suo token attivo. Il monitor usa i dati pubblici normalizzati, non un iframe della pagina wallboard; le protezioni anti-frame della dApp restano intatte. Con zero trade non si inventano candele, posizioni o PnL.
 
+## Riavvio settimanale della diretta
+
+Il timer opzionale `air3-live-weekly-restart.timer` apre una finestra ogni domenica dalle 04:00:00 alle 04:00:59 UTC. Il riavvio comporta una breve interruzione del segnale RTMPS. Systemd riavvia anche `air3-dapp-bridge.service`, che dichiara `PartOf=air3-live.service`. Le scadenze saltate a macchina spenta o sospesa fino a oltre la finestra vengono ignorate.
+
+Per verificare subito servizio attivo, canale, destinazione approvata, TTS editoriale, recupero abilitato e avanzamento dei frame, usare la modalità di sola lettura.
+
+```bash
+cd /home/funboy/air3live
+/home/funboy/.local/bin/node tools/weekly-live-restart.mjs --check
+```
+
+Il servizio settimanale verifica anche le patch di cattura installate e gli hash dei file nel manifest frontend prima di richiedere il riavvio. È possibile ripetere il controllo a caldo con `node studio-broadcast/scripts/verify-installation.mjs`.
+
+Per attivare la finestra, installare entrambe le unità e avviare **il timer**.
+
+```bash
+cd /home/funboy/air3live
+install -m 0644 ops/air3-live-weekly-restart.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now air3-live-weekly-restart.timer
+systemctl --user list-timers --all air3-live-weekly-restart.timer
+```
+
+Il timer lascia ferme le sessioni spente, in registrazione o con recupero disattivato. Due letture successive verificano la stessa sessione in trasmissione. Un job systemd concorrente ha precedenza. Il recupero usa il normale `ExecStartPost` di produzione. Il journal registra l'esito dopo aver visto frame crescenti sulla nuova trasmissione e aver verificato gateway e TTS. Un recupero incompleto produce un errore consultabile con `journalctl --user -u air3-live-weekly-restart.service`.
+
+Per annullare le esecuzioni future o riservare questa finestra a interventi manuali, usare `systemctl --user disable --now air3-live-weekly-restart.timer` prima delle 04:00 UTC.
+
+## Monitor di risorse e profili temporanei
+
+Il monitor raccoglie ogni minuto CPU, RAM e swap del servizio, i tempi di stallo della macchina e i consumi di Chrome e FFmpeg. I comandi seguenti riproducono l'installazione sullo stesso host dalla radice del repository.
+
+```bash
+install -d -m 0755 ~/.config/systemd/user/air3-live.service.d
+install -m 0644 ops/70-air3-resources.conf ~/.config/systemd/user/air3-live.service.d/
+install -m 0644 ops/air3-maintenance.service ops/air3-maintenance.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now air3-maintenance.timer
+journalctl --user -u air3-maintenance.service --since '10 minutes ago' -o cat
+```
+
+Il peso CPU si applica a caldo. La nuova collocazione dei profili Chrome entra in uso al successivo avvio del gateway. Il comando `python3 ops/air3-maintenance.py --dry-run` conta i profili candidati alla rimozione. Misure, limiti, interventi amministrativi e rollback sono nell'[audit operativo del 21 novembre](AUDIT_2026-11-21.md).
+
 ## Arresto e recupero intenzionali
 
 Prima di cambiare percorso, disabilitare e drenare il broadcaster sulla VPS. In caso di incertezza non avviare un secondo writer o una seconda voce.
