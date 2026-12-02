@@ -13,11 +13,13 @@ import { parsePcmWav } from '../studio-broadcast/src/speech.mjs';
 const PORT = parseInt(process.env.TTS_ADAPTER_PORT || '8880', 10);
 const HOST = process.env.TTS_ADAPTER_HOST || '127.0.0.1';
 const GRADIO_URL = (process.env.KOKORO_GRADIO_URL || 'https://tts-api.airewardrop.xyz').replace(/\/+$/, '');
-const BASIC_USER = process.env.KOKORO_BASIC_USER || 'api';
-const BASIC_PASS = process.env.KOKORO_BASIC_PASS || 'iUwA7B5JSg0wP861iq9RuQ';
-const API_KEY = process.env.KOKORO_API_KEY || 'dPGlbL6gwK2UUi76U92riEZVBwu9iS';
+const BASIC_USER = process.env.KOKORO_BASIC_USER || '';
+const BASIC_PASS = process.env.KOKORO_BASIC_PASS || '';
+const API_KEY = process.env.KOKORO_API_KEY || '';
 
-const AUTH_HEADER = 'Basic ' + Buffer.from(`${BASIC_USER}:${BASIC_PASS}`).toString('base64');
+const AUTH_HEADER = BASIC_USER || BASIC_PASS
+  ? 'Basic ' + Buffer.from(`${BASIC_USER}:${BASIC_PASS}`).toString('base64')
+  : '';
 
 const SUPPORTED_VOICES = new Set([
   'af_jessica', 'af_heart', 'af_bella', 'af_nicole', 'af_aoede', 'af_kore',
@@ -39,6 +41,9 @@ function normalizeVoice(voice) {
 }
 
 async function callGradioTts(text, voice = 'af_jessica', speed = 1.0) {
+  if (!BASIC_USER || !BASIC_PASS || !API_KEY) {
+    throw new Error('Missing KOKORO_BASIC_USER, KOKORO_BASIC_PASS, or KOKORO_API_KEY environment configuration');
+  }
   const chosenVoice = normalizeVoice(voice);
   const targetSpeed = Math.max(0.5, Math.min(2.0, Number(speed) || 1.0));
 
