@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="studio-broadcast/public/assets/air3/branding/air3-lockup.png" alt="AIR3 Live — Autonomous 24/7 Virtual Broadcast Studio" width="480">
+  <img src="studio-broadcast/public/assets/air3/branding/air3-lockup.png" alt="AIR3 Live — virtual broadcast studio" width="480">
 </p>
 
 <p align="center">
-  <strong>Launch once. Broadcast forever.</strong><br>
-  <em>Autonomous 24/7 Live Broadcast Studio — 3D MetaHuman Presenter, Market Wallboard, Headless Audio/Video Pipeline & Agent Control APIs</em>
+  <strong>Direct a virtual presenter, rehearse locally and go live.</strong><br>
+  <em>WebGL studio, market wallboard, speech and lip-sync, Chromium capture, FFmpeg streaming and agent APIs</em>
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
   <a href="#executive-summary">Executive Summary</a> ·
   <a href="#at-a-glance">At a Glance</a> ·
   <a href="docs/AI_AGENT_GUIDE.md"><strong>🤖 AI Agent Guide</strong></a> ·
-  <a href="#247-autonomous-architecture">24/7 Autonomous Architecture</a> ·
+  <a href="#stream-recovery">Stream recovery</a> ·
   <a href="#control-room">Control Room</a> ·
   <a href="#airdapp-wallboard">AIRdApp Wallboard</a> ·
   <a href="#rest-api-reference">REST APIs (ElizaOS & AIRdApp)</a> ·
@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v3.0%20Autonomous%20Live-black?style=flat-square" alt="Version 3.0">
-  <img src="https://img.shields.io/badge/Operation-24%2F7%20Unattended%20Watchdog-forestgreen?style=flat-square" alt="24/7 Unattended">
+  <img src="https://img.shields.io/badge/Release-v3.0%20Live-black?style=flat-square" alt="Version 3.0">
+  <img src="https://img.shields.io/badge/Operation-Optional%20Auto%20Recovery-forestgreen?style=flat-square" alt="Optional auto recovery">
   <img src="https://img.shields.io/badge/Architecture-Standalone%20Pure%20ESM-blue?style=flat-square" alt="Standalone">
   <img src="https://img.shields.io/badge/Tests-216%20TAP%20Passed-success?style=flat-square" alt="Tests Passed">
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B-forestgreen?style=flat-square" alt="Node 24">
@@ -35,22 +35,21 @@
 
 ## Executive Summary
 
-**AIR3 Live** is an enterprise-grade, standalone 24/7 autonomous live broadcasting system engineered for the AIR3 virtual presenter. It unifies a real-time WebGL MetaHuman 3D stage, live financial market intelligence wallboards, continuous phonetic lip-sync synthesis, and a headless Chromium-to-FFmpeg hardware video pipeline into an unattended, self-healing streaming appliance.
+**AIR3 Live** is a virtual broadcast studio. Direct a 3D presenter, cue speech, change camera angles and show AIRdApp market data from the Control Room. Headless Chromium renders the WebGL scene and captures its audio and video. FFmpeg then encodes the result for a local recording or an RTMP/RTMPS destination.
 
-Designed from the ground up for continuous perpetual streaming, **AIR3 Live is launched once and remains active indefinitely without human supervision**. A multi-tier auto-recovery supervisor automatically detects network packet drops, platform disconnection, or driver stalls and instantaneously restores the broadcast pipeline with persistent presets. Human directors and autonomous agents (such as **ElizaOS** and **AIRdApp**) can pilot the studio dynamically via high-performance REST and WebSocket APIs.
+**Launching the Control Room leaves the studio off air.** Start with a local recording to check framing, audio sync and encoder performance. Select **LIVE** when you are ready to send video to the configured destination. See [startup and first broadcast](docs/STARTUP_LIVE_3.0.md).
 
 ---
 
 ## At a Glance
 
-- **24/7 Perpetual Autonomous Streaming** — Built-in watchdog supervisor with exponential backoff auto-reconnects and self-heals after network drops, encoder errors, or system sleep.
-- **Production-Locked 3D MetaHuman Rig** — Shipped in full broadcast styling: cream off-shoulder crop top, relaxed low-cut boots, wavy chestnut hair, warm 5-point studio lighting, and expressive micro-facial emotions.
-- **Active Camera Eye Tracking & Natural Roaming** — Neck, head, and gaze dynamically track the active camera lens across all shot transitions, blended with natural breathing, weight shifting, and human motion captures.
-- **Native AIRdApp Wallboard Feed** — Central curved video wall directly connected to the official [AIRdApp Wallboard](https://airdapp.airewardrop.xyz/wallboard), rendering live trade signals, OHLCV candle charts, PnL ratios, and open/pending execution orders.
-- **Phonetic Rhubarb Lip-Sync & Universal TTS** — OpenAI audio/speech API compatibility (/v1) with phoneme-level viseme alignment, speech queue management, and audio clock synchronization.
-- **Multi-Platform Syndication** — Native output to Restream.io (multi-streaming to YouTube, Kick, X, Facebook simultaneously), direct Twitch ingest with read-only chat integration, and custom RTMP/RTMPS destinations.
-- **Dual Hardware Acceleration** — Zero-copy WebGL GPU rendering with certified support for NVIDIA NVENC and Intel Arc / Core Ultra Quick Sync Video (QSV).
-- **Zero Eliza / AiRDapp Code Coupling** — Standalone architecture communicating exclusively via clean, standardized HTTP REST and WebSocket contracts.
+- **Presenter and camera.** Direct a styled 3D presenter with a warm five-point lighting setup, gaze tracking, breathing, motion capture and expression controls.
+- **Speech.** Queue narration with an OpenAI-compatible speech service. Rhubarb supplies mouth shapes timed to the audio.
+- **Market displays.** The [AIRdApp Wallboard](https://airdapp.airewardrop.xyz/wallboard) brings candles, active orders and performance data into the scene.
+- **Distribution.** Stream to Twitch, a custom RTMP/RTMPS destination or Restream for distribution to multiple platforms. Twitch chat can feed selected messages into the show.
+- **Hardware checks.** FFmpeg tests an H.264 encode before the broadcast starts. See [encoder selection](#hardware-acceleration).
+- **Integration.** ElizaOS and AIRdApp can supply content through HTTP APIs. The studio runs as a standalone application.
+- **Recovery.** An optional watchdog retries interrupted live sessions. The [validation report](docs/LIVE_VALIDATION_3.0.md) covers a 240-frame RTMP test. Longer broadcasts depend on the host, network and streaming provider.
 
 ---
 
@@ -66,14 +65,14 @@ flowchart TD
 
     subgraph Core["AIR3 Live Standalone Broadcast Appliance"]
         Gateway["HTTP Gateway & Static Server\n(Port 5890)"]
-        LiveService["Live Service Supervisor\n(Auto-Recovery 24/7 Watchdog)"]
+        LiveService["Live Service Supervisor\n(Optional recovery watchdog)"]
         AudioPipeline["Audio & Lip-Sync Engine\n(TTS Client + Rhubarb Phonemes)"]
         MarketEngine["Market Data Bridge\n(AIRdApp Wallboard + Binance)"]
-        SettingsStore["Encrypted Settings & Presets\n(Persistent JSON Store)"]
+        SettingsStore["Settings & Presets\n(Persistent JSON Store)"]
     end
 
     subgraph Renderer["Headless Hardware Pipeline"]
-        Chrome["Chromium Headless\n(Direct3D11 / WebGL 3D Studio)"]
+        Chrome["Chromium Headless\n(WebGL 3D Studio)"]
         FFmpeg["FFmpeg Video Encoder\n(NVENC / Intel QSV / libx264)"]
     end
 
@@ -118,37 +117,26 @@ cd air3live
 npm run setup
 ```
 
-### One-Click Launchers (Windows)
-| Batch File | Description |
-| :--- | :--- |
-| `start-all.bat` | **Recommended**. Launches the live control room and 3D studio, auto-detecting hardware GPU. |
-| `start-nvidia.bat` | Launches studio prioritized on NVIDIA GPU (NVENC hardware encoder). |
-| `start-intel.bat` | Launches studio prioritized on Intel Arc GPU (Quick Sync Video encoder). |
-| `open-recordings.bat` | Instantly opens the folder containing local 1080p broadcast recordings. |
-
 ### CLI Launch
+
 ```bash
-# Start standalone live gateway and launch operator windows
+# Start the gateway and Control Room with automatic GPU selection
 npm run live
-
-# Run with explicit GPU affinity
-npm run start:nvidia
-npm run start:intel
-
-# Run test suite (216 tests)
-npm test
 ```
+
+Open [the Control Room](http://localhost:5890/control). Choose **Record Local Test**, inspect the recording under **Diagnostics & Files** and stop the test before starting a live session.
+
+For an explicit GPU preference, use `npm run start:nvidia` or `npm run start:intel` in place of `npm run live`. These commands are defined in the [root package](package.json) and work without Windows batch files.
 
 ---
 
-## 24/7 Autonomous Architecture
+## Stream recovery
 
-AIR3 Live is engineered for perpetual unattended operation. Unlike conventional studio tools that stop on unexpected pipe exits, AIR3 Live includes an autonomous watchdog loop:
+The [supervisor](studio-broadcast/src/live-process.mjs) tracks encoder progress and reports the stream phase in the Control Room. Render FPS and encode FPS measure different parts of the pipeline. Inspect both when diagnosing dropped frames.
 
-1. **Continuous Stream Health Supervision**: The process supervisor tracks video encoder progress (`encoder-progress`) and renderer FPS (`renderer-metrics`) in real time.
-2. **Exponential Backoff Reconnect**: If an RTMP connection drops due to platform maintenance or network hiccups, the supervisor pauses, cleans up defunct pipes, and attempts automatic reconnection (`3s → 4.5s → 6.7s → ...` up to 60s).
-3. **Preset Persistence**: Stream destinations, lower-third graphics, camera routing, and studio presets are saved to `data/live-settings.json` and automatically re-applied on restart.
-4. **Human Director Override**: An operator can step in at any moment via `/control` or REST API to take manual control, trigger audio tests, prepare news banners, or pause the stream.
+If the live process exits unexpectedly and **Auto-Recovery** is enabled, the supervisor schedules a restart after 3 seconds. Each subsequent delay increases by a factor of 1.5 up to a 60-second ceiling. Selecting **Stop** cancels recovery. Local recordings use a separate mode and do not trigger this live restart loop.
+
+The studio saves settings in `live-settings.json` in its data directory. After restarting the gateway, verify the destination and current stream status in the Control Room before going live.
 
 ---
 
@@ -194,13 +182,10 @@ npm run bridge:dapp
 
 ## REST API Reference
 
-External autonomous agents (such as **ElizaOS** or **AIRdApp**) control the live studio via authenticated HTTP REST endpoints:
+The following examples use the [live service routes](studio-broadcast/src/live-service.mjs). Example market values are illustrative.
 
 ### Authentication
-Include the producer or operator token in the `Authorization` header:
-```http
-Authorization: Bearer <AIR3_PRODUCER_TOKEN>
-```
+Title updates and wallpanel snapshots accept an authorized producer or operator. The narration, directing and status examples below require operator access. The [service implementation](studio-broadcast/src/live-service.mjs) defines the role required for each route.
 
 ### Endpoints
 
@@ -289,6 +274,8 @@ GET /api/live/status
 
 Chromium renders the studio with WebGL. The capture extension encodes the tab as VP8/Opus and sends WebM to FFmpeg over loopback. FFmpeg decodes that input and uses the selected H.264 encoder for the outgoing stream. On the production Linux host, Chrome uses the GPU for rendering and the CPU for VP8 capture. See the [production resource audit](ops/AUDIT_2026-11-21.md).
 
+In automatic mode the [encoder selector](studio-broadcast/src/encoder.mjs) tries NVENC, then Quick Sync, then libx264. It picks the first encoder that completes a test encode. If you request an encoder explicitly, a failed probe stops startup. A working video encoder and GPU-accelerated WebGL rendering are separate checks.
+
 | GPU Family | Recommended Encoder | Performance Profile |
 | :--- | :--- | :--- |
 | **NVIDIA GeForce / RTX** | `h264_nvenc` | Hardware H.264 output encoding |
@@ -306,13 +293,13 @@ npm run gpu:intel
 
 ## Testing & Quality Assurance
 
-The test suite validates process supervision, credential redaction, Rhubarb lip-sync phonemes, 3D retargeting, and market adapters:
+The [3.0 validation report](docs/LIVE_VALIDATION_3.0.md) records 216 passing tests, eight gateway and studio lifecycle checks and an RTMP capture with H.264 video and stereo AAC audio. Run the current checkout’s tests and syntax checks from the repository root.
 
 ```bash
-# Run all 216 unit and integration tests
+# Run the test suite
 npm test
 
-# Verify code style and linting
+# Check JavaScript module syntax
 npm run check
 ```
 
@@ -327,5 +314,5 @@ For commercial licensing, enterprise deployments, or custom integrations, contac
 **0xfunboy** via GitHub: [https://github.com/0xfunboy](https://github.com/0xfunboy)
 
 <p align="center">
-  <strong>AIR3 Live</strong> · Autonomous AI Streaming Suite · Copyright &copy; 2026 0xfunboy
+  <strong>AIR3 Live</strong> · Virtual Broadcast Studio · Copyright &copy; 2026 0xfunboy
 </p>
